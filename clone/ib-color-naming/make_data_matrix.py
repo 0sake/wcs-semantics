@@ -3,11 +3,12 @@ from collections import defaultdict, Counter
 
 import numpy as np
 
+
 source = Path(r"G:\Rovereto\semantics\term.txt")
 output_dir = source.parent / "pwm_matrices"
 output_dir.mkdir(exist_ok=True)
 
-# 读取 term.txt：语言号、说话者号、色卡序号、词语缩写
+# Read term.txt: language ID, speaker ID, chip ID, and term label.
 rows = []
 
 with source.open("r", encoding="utf-8-sig") as f:
@@ -16,12 +17,13 @@ with source.open("r", encoding="utf-8-sig") as f:
         if not fields:
             continue
         if len(fields) != 4:
-            raise ValueError(f"第 {line_no} 行不是 4 列：{line!r}")
+            raise ValueError(f"Line {line_no} does not have 4 columns: {line!r}")
 
         lang, speaker, chip, term = fields
         rows.append((lang, speaker, int(chip), term))
 
-# 确认每个说话者对每张色卡最多只有一个记录
+
+# Check that each speaker gave no conflicting labels for the same chip.
 speaker_chip_terms = defaultdict(set)
 for lang, speaker, chip, term in rows:
     speaker_chip_terms[(lang, speaker, chip)].add(term)
@@ -34,11 +36,12 @@ conflicts = {
 if conflicts:
     examples = list(conflicts.items())[:10]
     raise ValueError(
-        f"发现 {len(conflicts)} 个“同一说话者 × 同一色卡”有多个词的情况。"
-        f"请先核查；示例：{examples}"
+        f"Found {len(conflicts)} cases where one speaker used multiple terms "
+        f"for the same chip. Please check the data. Examples: {examples}"
     )
 
-# 统计每种语言、每张色卡各词的使用人数，以及回答人数
+
+# Count term responses for each language and chip.
 counts = defaultdict(Counter)
 n_responses = Counter()
 speakers_by_lang = defaultdict(set)
@@ -48,7 +51,8 @@ for lang, speaker, chip, term in rows:
     n_responses[(lang, chip)] += 1
     speakers_by_lang[lang].add(speaker)
 
-# 选出 330 张色卡都至少有 5 个回答的语言
+
+# Keep languages with at least 5 responses for every one of the 330 chips.
 min_answers_per_chip = 5
 
 eligible_langs = []
@@ -59,11 +63,13 @@ for lang in sorted(speakers_by_lang, key=int):
     ):
         eligible_langs.append(lang)
 
-print("每张色卡至少有 5 个回答的语言数：", len(eligible_langs))
-print("语言编号：", eligible_langs)
+print("Number of languages with at least 5 responses per chip:",
+      len(eligible_langs))
+print("Language IDs:", eligible_langs)
 
-# 可选：再要求语言至少使用 5 个不同词。
-# 若只想复现“每张色卡至少 5 个回答”的 95 种语言，保持为 0。
+
+# Optional: also require a minimum number of distinct terms per language.
+# Set this to 0 to apply only the minimum-response criterion above.
 min_distinct_terms = 0
 
 pW_M_by_lang = {}
@@ -82,7 +88,7 @@ for lang in eligible_langs:
 
     term_to_col = {term: j for j, term in enumerate(vocab)}
 
-    # 行 = 色卡 1..330；列 = 该语言的词语
+    # Rows represent chips 1-330; columns represent terms used in this language.
     pW_M = np.zeros((330, len(vocab)), dtype=float)
 
     for chip in range(1, 331):
@@ -90,14 +96,14 @@ for lang in eligible_langs:
         for term, count in counts[(lang, chip)].items():
             pW_M[chip - 1, term_to_col[term]] = count / n
 
-    # 检查每行是否为概率分布
+    # Check that each chip's probabilities sum to 1.
     if not np.allclose(pW_M.sum(axis=1), 1.0):
-        raise ValueError(f"语言 {lang} 的矩阵有行没有加总为 1")
+        raise ValueError(f"Some rows in language {lang}'s matrix do not sum to 1.")
 
     pW_M_by_lang[lang] = pW_M
     vocab_by_lang[lang] = vocab
 
-    # 每种语言保存一个矩阵；CSV 第一行是词语列名
+    # Save one matrix per language. The first CSV row contains the term labels.
     csv_path = output_dir / f"language_{lang}_pW_given_M.csv"
     with csv_path.open("w", encoding="utf-8-sig", newline="") as f:
         f.write("chip," + ",".join(vocab) + "\n")
@@ -105,16 +111,17 @@ for lang in eligible_langs:
             values = ",".join(f"{x:.8f}" for x in matrix_row)
             f.write(f"{chip_idx},{values}\n")
 
-print("最终生成的矩阵数：", len(pW_M_by_lang))
+
+print("Number of matrices generated:", len(pW_M_by_lang))
 if pW_M_by_lang:
     first_lang = next(iter(pW_M_by_lang))
-    print(
-        f"语言 {first_lang} 的矩阵形状：",
-        pW_M_by_lang[first_lang].shape,
-    )
-    print(f"语言 {first_lang} 的词语列：", vocab_by_lang[first_lang])
+    print(f"Shape of language {first_lang}'s matrix:",
+          pW_M_by_lang[first_lang].shape)
+    print(f"Terms in language {first_lang}'s matrix:",
+          vocab_by_lang[first_lang])
 
-# 同时保存 NumPy 矩阵和每个矩阵对应的词语列名
+
+# Save all language matrices and their term-column mappings in one NPZ file.
 save_dict = {}
 for lang, matrix in pW_M_by_lang.items():
     save_dict[f"lang_{lang}"] = matrix
